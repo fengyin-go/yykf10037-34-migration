@@ -23,12 +23,33 @@ def on_disaster_event_confirmed(event_id: int) -> dict[str, Any]:
 
     1. 创建关联的队伍调度单
     2. 创建关联的物资调配单
+
+    换号切换期该动作可能被重复触发，因此保持幂等：同一事件的自动联动单
+    （负责人标记为「自动调度」）每类只生成一次，不会旧号、新号各出一张。
     """
     event = store.find("disaster_event", event_id)
     if event is None:
         return {"triggered_deploys": 0, "triggered_allocs": 0, "error": "灾害事件不存在"}
 
     results: dict[str, Any] = {"triggered_deploys": 0, "triggered_allocs": 0}
+
+    # 幂等检查：该事件已生成过自动联动单则直接复用，不重复出单。
+    auto_deploys = [
+        row for row in store.rows("team_deploy")
+        if row.get("disaster_event_id") == event_id and row.get("负责人") == "自动调度"
+    ]
+    auto_allocs = [
+        row for row in store.rows("material_alloc")
+        if row.get("disaster_event_id") == event_id and row.get("接收单位") == "应急管理局"
+    ]
+    if auto_deploys or auto_allocs:
+        results["triggered_deploys"] = 0
+        results["triggered_allocs"] = 0
+        results["idempotent"] = True
+        results["existing_deploy_id"] = auto_deploys[0]["id"] if auto_deploys else None
+        results["existing_alloc_id"] = auto_allocs[0]["id"] if auto_allocs else None
+        results["message"] = "该事件已生成过联动调度，重复确认不再出单"
+        return results
 
     # Step 1: 创建队伍调度单（关联灾害事件）
     deploy_id = _next_id("team_deploy")

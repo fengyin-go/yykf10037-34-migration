@@ -10,14 +10,31 @@ from typing import Any
 from app.seed import SEED_ROWS
 
 
+# 事件换号迁移专用表：不计入 20 个业务模块，单独管理跨县合并后的编号治理。
+# - event_number_mapping：事件换号对照联（旧来源/旧号 -> 稳定新事件编号）
+# - legacy_team_deploy：各县旧系统导入的存量队伍出动记录（含待核来源）
+MIGRATION_TABLES: tuple[str, ...] = ("event_number_mapping", "legacy_team_deploy")
+
+
 class Store:
     def __init__(self) -> None:
         self._tables: dict[str, list[dict[str, Any]]] = {
             name: [dict(row) for row in rows] for name, rows in SEED_ROWS.items()
         }
+        for name in MIGRATION_TABLES:
+            self._tables[name] = []
+
+    def reset(self) -> None:
+        """把仓库恢复到种子初始状态，迁移专用表清空，供测试与重新上线使用。"""
+        self._tables = {
+            name: [dict(row) for row in rows] for name, rows in SEED_ROWS.items()
+        }
+        for name in MIGRATION_TABLES:
+            self._tables[name] = []
 
     def module_names(self) -> list[str]:
-        return sorted(self._tables)
+        # 迁移专用表不是业务模块，不出现在模块清单与概览计数里。
+        return sorted(name for name in self._tables if name not in MIGRATION_TABLES)
 
     def rows(self, module: str) -> list[dict[str, Any]]:
         return self._tables.setdefault(module, [])
